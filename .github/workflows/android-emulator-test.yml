@@ -1,0 +1,67 @@
+name: Android Emulator Smoke Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  emulator-smoke-test:
+    name: Launch game in Android emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-35 build-tools;35.0.0
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Build debug APK
+        run: gradle --no-daemon assembleDebug
+      - name: Run emulator smoke test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 29
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-front emulated -camera-back none
+          script: |
+            set -e
+            mkdir -p emulator-results
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb shell pm grant com.facepuzzlemania android.permission.CAMERA
+            adb shell am start -W -n com.facepuzzlemania/.MainActivity
+            sleep 12
+            adb shell pidof com.facepuzzlemania | tee emulator-results/app-pid.txt
+            adb shell screencap -p /sdcard/face-puzzle-screen.png
+            adb pull /sdcard/face-puzzle-screen.png emulator-results/home-screen.png
+            adb logcat -d -v time > emulator-results/logcat.txt
+            if grep -E 'FATAL EXCEPTION|Process: com.facepuzzlemania' emulator-results/logcat.txt; then
+              echo "Potential app crash found in logcat"
+              exit 1
+            fi
+      - name: Upload emulator results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: face-puzzle-mania-emulator-results
+          path: emulator-results/
+          if-no-files-found: warn
+          retention-days: 7
